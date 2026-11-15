@@ -1,10 +1,14 @@
 ﻿using System.Collections.Generic;
 using System.Reflection;
 using System;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine.Assemblies;
+using UnityEngine;
 
 partial class Util
 {
+    [NoAutoStaticsCleanup] static readonly HashSet<string> reportedTypeLoadFailures = new();
+
     public static IEnumerable<Type> EGetAllDerivedTypes<T>(bool include_abstracts = false) where T : class => EGetAllDerivedTypes(typeof(T), include_abstracts);
 
     public static IEnumerable<Type> EGetAllDerivedTypes(this Type type, bool include_abstracts = false)
@@ -13,8 +17,8 @@ partial class Util
         for (int i = 0; i < assemblies.Count; i++)
         {
             Assembly assembly = assemblies[i];
-            foreach (Type candidate in assembly.GetTypes())
-                if (include_abstracts || !candidate.IsAbstract)
+            foreach (Type candidate in GetLoadableTypes(assembly))
+                if (candidate != null && (include_abstracts || !candidate.IsAbstract))
                     if (type.IsAssignableFrom(candidate))
                         yield return candidate;
         }
@@ -26,9 +30,35 @@ partial class Util
         for (int i = 0; i < assemblies.Count; i++)
         {
             Assembly assembly = assemblies[i];
-            foreach (Type candidate in assembly.GetTypes())
-                if (include_abstracts || !candidate.IsAbstract)
+            foreach (Type candidate in GetLoadableTypes(assembly))
+                if (candidate != null && (include_abstracts || !candidate.IsAbstract))
                     yield return candidate;
+        }
+    }
+
+    static Type[] GetLoadableTypes(Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException exception)
+        {
+            bool firstReport;
+            lock (reportedTypeLoadFailures)
+                firstReport = reportedTypeLoadFailures.Add(assembly.FullName);
+            if (firstReport)
+            {
+                string reason = null;
+                foreach (Exception loaderException in exception.LoaderExceptions)
+                    if (loaderException != null)
+                    {
+                        reason = loaderException.Message;
+                        break;
+                    }
+                Debug.LogWarning($"Some types in {assembly.FullName} could not be loaded: {reason}");
+            }
+            return exception.Types;
         }
     }
 
